@@ -136,7 +136,9 @@ Settings are merged in this order, later wins:
 | `debateRounds` | `1` | Full council debate rounds |
 | `maxDebateRounds` | `2` | Hard ceiling, `--rounds` cannot exceed it |
 | `answerWords` / `debateWords` / `finalWords` | `250` / `150` / `250` | Word caps per step |
-| `timeoutSeconds` | `240` | Per call |
+| `timeoutSeconds` | `240` | Per call. A CLI that ignores the stop signal is killed 3s later, along with anything it started |
+| `maxPromptChars` | `100000` | Longest prompt allowed. The prompt is passed as a command-line argument, and Linux caps one argument at 128 KB |
+| `maxReplyChars` | `8000` | Longer replies are cut, with a note saying so |
 | `transcriptDir` | `~/.council/transcripts` | Where transcripts go |
 | `members.<name>.cmd` | see defaults | Command to run. `{prompt}` is the prompt, `{out}` a file for the reply |
 
@@ -165,11 +167,32 @@ Any CLI that takes a prompt and prints an answer can be a member. Add an entry u
 - Only the brief and the files you pass with `-c` are sent. The `/council` command tells Claude never to include secrets, tokens, `.env` contents or personal data.
 - Everything you send goes to each provider you ask, under that provider's terms.
 
+## What it is good at, and what it is not
+
+Tested on macOS with Codex CLI 0.171 and Antigravity CLI 1.5.26. The quality findings come from 3 small planted cases (2 calls each), so treat them as a first read, not a benchmark.
+
+**Good at**
+
+- **Catching a wrong view.** Given "single-pass salted SHA-256 is fine for passwords, ship it", both members said `disagree` and named the real problem (offline guessing is cheap) plus the timing-unsafe `===` compare.
+- **Finding planted bugs.** Given a retry loop with a non-awaited `setTimeout` and a view saying "looks correct", both found it, and both also caught that `return res.json()` without `await` lets parse errors skip the retry.
+- **Staying cheap and bounded.** Feedback is 2 calls, about 20 to 25 seconds end to end. Every limit (calls, rounds, words, prompt size, reply size, time) is enforced in code.
+- **Failing safely.** One member failing (not signed in, timeout, crash, runaway output, oversized prompt) never takes down the others or the MCP server. Each case has a test.
+
+**Not good at, or not tested**
+
+- **Saying "nothing to change".** When the asking view was right (parameterize a SQL query), both members agreed with the fix but still listed extra changes. The reply format asks what they would change, so expect a list even when the core answer is fine. Weigh the `STANCE` line more than the length of the list.
+- **Independent thinking on textbook questions.** On clear-cut questions both members tend to say the same thing. A second opinion pays off most on judgment calls.
+- **Seeing what the brief leaves out.** Members only see the brief, never your files or the conversation. If the asking assistant frames the brief badly or omits evidence, both members inherit that. The `/council` command and the MCP tool tell it to include evidence against its own view, but that is an instruction, not a guarantee.
+- **Windows.** Not tested. Process-group cleanup and `.cmd` launchers are the likely trouble spots.
+- **The Claude desktop app's tool time limit.** Not measured. Gemini took up to 25 seconds in testing. If calls time out in the app, use fewer members.
+- **Large context.** Briefs are capped at `maxPromptChars` (100,000 characters). council is for a focused question, not for reviewing a whole repository.
+
 ## Known gotchas
 
 - **Two programs called `agy`.** The Antigravity editor installs a launcher named `agy`, and so does the Antigravity CLI (in `~/.local/bin`). Whichever comes first on PATH wins. `council doctor` checks for this.
 - **Codex adds about 4.4k tokens of its own overhead per call**, even for a one-word reply. That comes from the CLI and is outside council's control.
 - **CLI flags change.** If a provider renames a flag, fix the member's `cmd` in your config. No code change needed.
+- **Sign-ins expire.** An expired CLI login shows up as that member failing with the CLI's own message (for example "Authentication required"). Sign in again in a terminal.
 
 ## Development
 

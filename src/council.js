@@ -14,7 +14,11 @@ export async function runFeedback({ question, context, view, config, run, log = 
     }),
   );
   const replies = calls.filter((c) => !c.error && c.text).map((c) => ({ name: c.name, text: c.text }));
-  if (replies.length === 0) throw new Error('No member gave feedback; see the errors above.');
+  if (replies.length === 0) {
+    // Spell out each reason: in the MCP server nobody sees the stderr log.
+    const reasons = calls.map((c) => `${c.name}: ${c.error ?? 'empty reply'}`).join(' | ');
+    throw new Error(`No member gave feedback. ${reasons}`);
+  }
   return { replies, calls };
 }
 

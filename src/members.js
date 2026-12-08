@@ -46,25 +46,46 @@ export function fillCommand(cmd, values) {
   });
 }
 
-// Runs one member's CLI with the prompt and returns its reply text.
-// Each call runs in an empty temp dir so an agentic CLI has nothing to wander into.
-export function runMember(name, member, prompt, { timeoutSeconds }) {
+// How long a timed-out CLI gets to exit after SIGTERM before it is killed outright.
+const KILL_GRACE_MS = 3000;
+
+// Cuts a reply to the configured size, saying so, so one runaway CLI cannot
+// flood the asking assistant's context.
+export function capReply(text, maxChars = Infinity) {
+  return text.length <= maxChars ? text : `${text.slice(0, maxChars)}\n[council: reply cut at ${maxChars} characters]`;
+}
+
+// Runs one member's CLI with the prompt and returns its reply text. Never throws:
+// every failure comes back as `error`, so one bad member cannot take down the rest
+// (or the MCP server). Each call runs in an empty temp dir so an agentic CLI has
+// nothing to wander into.
+export function runMember(name, member, prompt, { timeoutSeconds, maxPromptChars = Infinity, maxReplyChars = Infinity }) {
+  const started = Date.now();
+  const done = (text, error) => ({ name, text, error, seconds: Math.round((Date.now() - started) / 1000) });
+
+  // The prompt travels as a command-line argument, which the OS limits
+  // (128 KB per argument on Linux). Fail clearly instead of crashing on E2BIG.
+  if (prompt.length > maxPromptChars) {
+    return Promise.resolve(done('', `prompt is ${prompt.length} characters, over maxPromptChars (${maxPromptChars}). Shorten the brief.`));
+  }
+
   const workDir = mkdtempSync(join(tmpdir(), `council-${name}-`));
   const outFile = join(workDir, 'reply.txt');
   const [command, ...args] = fillCommand(member.cmd, { prompt, out: outFile });
-  const started = Date.now();
+  // On Unix the CLI gets its own process group, so a timeout also stops anything it started.
+  const ownGroup = process.platform !== 'win32';
 
   return new Promise((resolve) => {
-    const child = spawn(command, args, { cwd: workDir, stdio: ['ignore', 'pipe', 'pipe'] });
+    let finished = false;
+    let timedOut = false;
     let stdout = '';
     let stderr = '';
-    child.stdout.on('data', (chunk) => (stdout += chunk));
-    child.stderr.on('data', (chunk) => (stderr += chunk));
-
-    const timer = setTimeout(() => child.kill('SIGTERM'), timeoutSeconds * 1000);
+    const timers = [];
 
     const finish = (error) => {
-      clearTimeout(timer);
+      if (finished) return;
+      finished = true;
+      timers.forEach(clearTimeout);
       let text = stdout.trim();
       if (member.outputFile) {
         try {
@@ -74,14 +95,46 @@ export function runMember(name, member, prompt, { timeoutSeconds }) {
         }
       }
       rmSync(workDir, { recursive: true, force: true });
-      resolve({ name, text, error, seconds: Math.round((Date.now() - started) / 1000) });
+      resolve(done(capReply(text, maxReplyChars), error));
     };
+
+    let child;
+    try {
+      child = spawn(command, args, { cwd: workDir, stdio: ['ignore', 'pipe', 'pipe'], detached: ownGroup });
+    } catch (err) {
+      return finish(`could not start "${command}": ${err.code ?? err.message}`);
+    }
+
+    const kill = (signal) => {
+      try {
+        if (ownGroup) process.kill(-child.pid, signal);
+        else child.kill(signal);
+      } catch {
+        // Already gone.
+      }
+    };
+
+    // Keep a little past the cap so capReply can tell the reply was cut.
+    child.stdout.on('data', (chunk) => {
+      if (stdout.length <= maxReplyChars) stdout += chunk;
+    });
+    child.stderr.on('data', (chunk) => (stderr = (stderr + chunk).slice(-2000)));
+
+    timers.push(
+      setTimeout(() => {
+        timedOut = true;
+        kill('SIGTERM');
+        timers.push(setTimeout(() => kill('SIGKILL'), KILL_GRACE_MS));
+        // If a pipe is still held open after SIGKILL, stop waiting anyway.
+        timers.push(setTimeout(() => finish(`stopped after ${timeoutSeconds}s timeout`), KILL_GRACE_MS + 2000));
+      }, timeoutSeconds * 1000),
+    );
 
     child.on('error', (err) =>
       finish(err.code === 'ENOENT' ? `"${command}" not found. ${CONFIG_HINT(name)}` : err.message),
     );
-    child.on('close', (code, signal) => {
-      if (signal) return finish(`stopped after ${timeoutSeconds}s timeout`);
+    child.on('close', (code) => {
+      if (timedOut) return finish(`stopped after ${timeoutSeconds}s timeout`);
       if (code !== 0) return finish(`exit ${code}: ${stderr.trim().slice(-300)}`);
       finish(null);
     });

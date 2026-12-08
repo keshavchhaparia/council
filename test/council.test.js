@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import { runCouncil, runFeedback, parseConsensus, parseVerdict } from '../src/council.js';
 import { validate, mergeConfigs } from '../src/config.js';
@@ -113,7 +114,7 @@ test('feedback mode returns the members that answered and reports the ones that 
 
 test('feedback mode fails clearly when nobody answers', async () => {
   const { run } = fakeRun(() => new Error('down'));
-  await assert.rejects(runFeedback({ question: 'q', config: { ...baseConfig, feedbackMembers: ['b'] }, run }), /No member gave feedback/);
+  await assert.rejects(runFeedback({ question: 'q', config: { ...baseConfig, feedbackMembers: ['b'] }, run }), /No member gave feedback\. b: down/);
 });
 
 test('validate rejects unknown feedback members', () => {
@@ -177,6 +178,41 @@ test('renderCommand points the slash command at the script by absolute path', ()
   const template = 'allowed-tools: Bash(council feedback:*)\nrun `council feedback "q"`';
   assert.equal(renderCommand(template, '/opt/council/bin/council.js'), 'allowed-tools: Bash(/opt/council/bin/council.js feedback:*)\nrun `/opt/council/bin/council.js feedback "q"`');
   assert.match(renderCommand(template, '/My Tools/council.js'), /"\/My Tools\/council\.js" feedback/);
+});
+
+test('runMember stops a CLI that ignores SIGTERM, and its child processes, and reports a timeout', async () => {
+  const script = 'process.on("SIGTERM", () => {}); require("child_process").spawn("sleep", ["37"], { stdio: "ignore" }); setTimeout(() => console.log("late"), 20000)';
+  const started = Date.now();
+  const r = await runMember('stubborn', { cmd: ['node', '-e', script, '{prompt}'] }, 'x', { timeoutSeconds: 1 });
+  assert.match(r.error, /timeout/);
+  assert.equal(r.text, '');
+  assert.ok(Date.now() - started < 8000);
+  const { status } = spawnSync('pgrep', ['-f', 'sleep 37']);
+  assert.notEqual(status, 0, 'the CLI\'s child process should be gone');
+});
+
+test('runMember cuts a runaway reply and says so', async () => {
+  const r = await runMember('loud', { cmd: ['node', '-e', 'process.stdout.write("w".repeat(1e6))', '{prompt}'] }, 'x', { timeoutSeconds: 10, maxReplyChars: 100 });
+  assert.equal(r.error, null);
+  assert.ok(r.text.length < 200);
+  assert.match(r.text, /reply cut at 100 characters/);
+});
+
+test('runMember refuses an oversized prompt instead of crashing on E2BIG', async () => {
+  const r = await runMember('m', { cmd: ['node', '-e', '', '{prompt}'] }, 'x'.repeat(3_000_000), { timeoutSeconds: 5, maxPromptChars: 100_000 });
+  assert.match(r.error, /over maxPromptChars/);
+});
+
+test('runMember turns a spawn failure into an error, never a throw', async () => {
+  // No size guard here, so the OS rejects the 3 MB argument with E2BIG.
+  const r = await runMember('m', { cmd: ['node', '-e', '', '{prompt}'] }, 'x'.repeat(3_000_000), { timeoutSeconds: 5 });
+  assert.match(r.error, /could not start .*E2BIG/);
+});
+
+test('runMember passes shell metacharacters and placeholders through untouched', async () => {
+  const prompt = 'it\'s "quoted" $HOME `whoami` {out} {prompt}\nline2 नमस्ते';
+  const r = await runMember('m', { cmd: ['node', '-e', 'process.stdout.write(process.argv[1])', '{prompt}'] }, prompt, { timeoutSeconds: 5 });
+  assert.equal(r.text, prompt);
 });
 
 test('runMember captures stdout, reports non-zero exits, and enforces the timeout', async () => {
