@@ -46,7 +46,9 @@ council install-command
 
 - `npm link` puts `council` on your PATH. There are no dependencies to install.
 - `council doctor` checks that each CLI can be found. It makes no model calls.
-- `council install-command` copies the `/council` command into `~/.claude/commands/`, so it works in every Claude Code session.
+- `council install-command` writes the `/council` command into `~/.claude/commands/`, so it works in every Claude Code session. The command calls this checkout by absolute path, so it works even if `council` is not on PATH. Re-run it with `--force` if you move the folder.
+
+If `council` is not found after `npm link`, npm's global bin folder is not on your PATH. Either add `$(npm prefix -g)/bin` to PATH, or skip `npm link` and run `./bin/council.js` directly (for example `./bin/council.js install-command`).
 
 If `doctor` reports a member as missing, point it at the right binary in `~/.config/council/config.json` (see [Configuration](#configuration)).
 

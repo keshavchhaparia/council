@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { runCouncil, runFeedback, parseConsensus, parseVerdict } from '../src/council.js';
 import { validate, mergeConfigs } from '../src/config.js';
 import { fillCommand, runMember, checkMembers } from '../src/members.js';
+import { renderCommand } from '../src/install.js';
 
 const member = { cmd: ['fake', '{prompt}'] };
 const baseConfig = {
@@ -170,6 +171,12 @@ test('checkMembers rejects a program whose probe output does not match', () => {
 test('runMember explains a missing CLI instead of a raw ENOENT', async () => {
   const r = await runMember('ghost', { cmd: ['definitely-not-a-real-cli-xyz', '{prompt}'] }, 'x', { timeoutSeconds: 5 });
   assert.match(r.error, /not found\. Install it, or set members\.ghost\.cmd/);
+});
+
+test('renderCommand points the slash command at the script by absolute path', () => {
+  const template = 'allowed-tools: Bash(council feedback:*)\nrun `council feedback "q"`';
+  assert.equal(renderCommand(template, '/opt/council/bin/council.js'), 'allowed-tools: Bash(/opt/council/bin/council.js feedback:*)\nrun `/opt/council/bin/council.js feedback "q"`');
+  assert.match(renderCommand(template, '/My Tools/council.js'), /"\/My Tools\/council\.js" feedback/);
 });
 
 test('runMember captures stdout, reports non-zero exits, and enforces the timeout', async () => {

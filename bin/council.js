@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
-import { readFileSync, writeFileSync, mkdirSync, existsSync, copyFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { renderCommand } from '../src/install.js';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -81,15 +82,17 @@ function doctor(config) {
   if (!feedbackOk) process.exitCode = 1;
 }
 
-// Copies the /council slash command into Claude Code's user commands folder.
+// Writes the /council slash command into Claude Code's user commands folder,
+// pointing at this script by absolute path.
 function installCommand(force) {
-  const source = join(dirname(fileURLToPath(import.meta.url)), '..', 'claude', 'commands', 'council.md');
+  const binPath = fileURLToPath(import.meta.url);
+  const source = join(dirname(binPath), '..', 'claude', 'commands', 'council.md');
   const target = join(homedir(), '.claude', 'commands', 'council.md');
   if (existsSync(target) && !force) {
     throw new Error(`${target} already exists. Re-run with --force to replace it.`);
   }
   mkdirSync(dirname(target), { recursive: true });
-  copyFileSync(source, target);
+  writeFileSync(target, renderCommand(readFileSync(source, 'utf8'), binPath));
   console.log(`Installed /council to ${target}`);
 }
 
