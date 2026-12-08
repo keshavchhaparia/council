@@ -1,0 +1,29 @@
+{
+  "chair": "claude",
+  "feedbackMembers": ["codex", "gemini"],
+  "feedbackWords": 250,
+  "debateRounds": 1,
+  "maxDebateRounds": 2,
+  "answerWords": 250,
+  "debateWords": 150,
+  "finalWords": 250,
+  "timeoutSeconds": 240,
+  "transcriptDir": "~/.council/transcripts",
+  "members": {
+    "claude": {
+      "cmd": ["claude", "-p", "{prompt}", "--disallowed-tools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"]
+    },
+    "codex": {
+      "cmd": ["codex", "exec", "--skip-git-repo-check", "--sandbox", "read-only", "--output-last-message", "{out}", "{prompt}"],
+      "outputFile": true
+    },
+    "gemini": {
+      "cmd": ["agy", "--mode", "plan", "-p", "{prompt}"],
+      "probe": {
+        "args": ["--help"],
+        "expect": "--print",
+        "hint": "This is probably the Antigravity editor launcher, which is also called agy. Set members.gemini.cmd to the CLI's full path (usually ~/.local/bin/agy) in ~/.config/council/config.json."
+      }
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "council",
+  "version": "0.1.0",
+  "description": "Ask several AI CLIs (Claude Code, Codex, Antigravity) one question and let them debate briefly, under a strict budget.",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "council": "bin/council.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  }
+}
