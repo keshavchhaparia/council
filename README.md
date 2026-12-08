@@ -41,7 +41,8 @@ git clone https://github.com/keshavchhaparia/council.git
 cd council
 npm link
 council doctor
-council install-command
+council install-command   # Claude Code: /council
+council install-desktop   # Claude desktop app chat (optional)
 ```
 
 - `npm link` puts `council` on your PATH. There are no dependencies to install.
@@ -60,6 +61,27 @@ If `doctor` reports a member as missing, point it at the right binary in `~/.con
 ```
 
 Claude writes the brief and its own current view, runs `council feedback` once, then reports each member's `STANCE` and `VERDICT` word for word before giving its answer. With `debate`, it runs exactly one more round on the points still in dispute, then stops.
+
+## Use it from the Claude desktop app chat
+
+The regular chat in the Claude desktop app (macOS and Windows) cannot run terminal commands, but it can call local MCP servers. `council` ships one, with a single tool, `council_feedback`, which is the same 2-call feedback mode.
+
+```bash
+council install-desktop
+```
+
+Then quit and reopen the Claude desktop app. In any chat, ask for it in plain words:
+
+```
+Get feedback from the other models on this before we decide.
+```
+
+Claude writes a brief and its current view, calls `council_feedback` once, and shows each member's verdict next to its own answer.
+
+- `install-desktop` adds a `council` entry to `claude_desktop_config.json` and keeps a timestamped backup of the old file. It uses absolute paths for both `node` and the script, because the desktop app starts servers with a minimal PATH.
+- The tool's description tells Claude to call it only when you ask, and once per request unless you ask for a debate round.
+- This works only in the desktop app on the machine where your CLIs are signed in. claude.ai in a browser and the mobile apps cannot reach local servers.
+- Other MCP clients that run local stdio servers can use `council mcp` the same way.
 
 ## Use it from a terminal
 

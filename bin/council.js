@@ -1,20 +1,24 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
-import { renderCommand } from '../src/install.js';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { loadConfig, validate } from '../src/config.js';
 import { runMember, checkMembers } from '../src/members.js';
-import { runCouncil, runFeedback } from '../src/council.js';
-import { renderTranscript, renderFeedback, usageSummary } from '../src/transcript.js';
+import { runCouncil } from '../src/council.js';
+import { askForFeedback } from '../src/feedback.js';
+import { renderTranscript, saveTranscript, usageSummary } from '../src/transcript.js';
+import { startMcpServer } from '../src/mcp.js';
+import { installDesktop, renderCommand } from '../src/install.js';
 
 const USAGE = `Usage:
   council feedback "question" [options]   One call to each feedback member (default: codex, gemini). No chair, no debate.
   council "question" [options]            Full council: answers, consensus check, bounded debate, final answer.
   council doctor                          Check that each member's CLI can be found (no model calls).
   council install-command [--force]       Install the /council command for Claude Code.
+  council install-desktop [--force]       Add council as a tool in the Claude desktop app's chat.
+  council mcp                             Run as an MCP server over stdio (what install-desktop sets up).
 
 Options:
   -c, --context <file>   Add a file as context (repeatable). Use - for stdin.
@@ -61,16 +65,6 @@ function applyOverrides(config, values, feedback) {
   return config;
 }
 
-// Transcripts go to a home-level folder by default so running council inside a
-// project never leaves files in it.
-function saveTranscript(config, body) {
-  const dir = config.transcriptDir.replace(/^~(?=\/|$)/, homedir());
-  mkdirSync(dir, { recursive: true });
-  const file = join(dir,`${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
-  writeFileSync(file, body);
-  return file;
-}
-
 // Checks that every member's CLI can be found. Makes no model calls.
 function doctor(config) {
   const results = checkMembers(config.members);
@@ -113,6 +107,18 @@ async function main() {
   });
   if (positionals[0] === 'doctor') return doctor(validate(loadConfig(values.config)));
   if (positionals[0] === 'install-command') return installCommand(values.force);
+  if (positionals[0] === 'mcp') {
+    return startMcpServer({
+      loadConfig: () => validate(loadConfig(values.config)),
+      makeRun: (config) => (name, member, prompt) => runMember(name, member, prompt, config),
+    });
+  }
+  if (positionals[0] === 'install-desktop') {
+    const { path, backup } = installDesktop({ binPath: fileURLToPath(import.meta.url), force: values.force });
+    console.log(`Added council to ${path}${backup ? `\nBackup of the previous file: ${backup}` : ''}`);
+    console.log('Quit and reopen the Claude desktop app to load it.');
+    return;
+  }
 
   const feedback = positionals[0] === 'feedback';
   const question = (feedback ? positionals.slice(1) : positionals).join(' ');
@@ -130,11 +136,9 @@ async function main() {
   if (feedback) {
     if (values.view && !existsSync(values.view)) throw new Error(`--view file not found: ${values.view}`);
     const view = values.view ? readFileSync(values.view, 'utf8').trim() : '';
-    const result = await runFeedback({ question, context, view, config, run, log });
-    const body = renderFeedback(result);
-    const file = saveTranscript(config, `# Feedback: ${question}\n\n${view ? `## Current view\n\n${view}\n\n` : ''}${body}`);
+    const { body, footer } = await askForFeedback({ question, context, view, config, run, log });
     console.log(body);
-    log(`${usageSummary(result.calls)}. Transcript: ${file}`);
+    log(footer);
     return;
   }
 

@@ -1,4 +1,17 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { countWords } from './council.js';
+
+// Transcripts go to a home-level folder by default so running council inside a
+// project never leaves files in it.
+export function saveTranscript(config, body) {
+  const dir = config.transcriptDir.replace(/^~(?=\/|$)/, homedir());
+  mkdirSync(dir, { recursive: true });
+  const file = join(dir, `${new Date().toISOString().replace(/[:.]/g, '-')}.md`);
+  writeFileSync(file, body);
+  return file;
+}
 
 export function usageSummary(calls) {
   const ok = calls.filter((c) => !c.error);
