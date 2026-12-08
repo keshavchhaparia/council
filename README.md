@@ -37,7 +37,7 @@ Feedback mode uses `codex` and `gemini` by default. `claude` is only used by the
 ## Install
 
 ```bash
-git clone https://github.com/<you>/council.git
+git clone https://github.com/keshavchhaparia/council.git
 cd council
 npm link
 council doctor
