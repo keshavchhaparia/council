@@ -4,8 +4,9 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createMcpHandler, FEEDBACK_TOOL } from '../src/mcp.js';
-import { addDesktopServer, desktopConfigPath, installDesktop } from '../src/install.js';
+import { createMcpHandler, feedbackTool } from '../src/mcp.js';
+import { addDesktopServer, desktopConfigPath, installDesktop, leadInstallArgv } from '../src/install.js';
+import { withLead, pickFeedbackMembers } from '../src/config.js';
 
 const transcriptDir = mkdtempSync(join(tmpdir(), 'council-mcp-test-'));
 const member = { cmd: ['fake', '{prompt}'] };
@@ -42,7 +43,9 @@ test('tools/list offers only council_feedback, with question and brief required'
   const { handle } = handlerWith(() => '');
   const { tools } = (await handle({ jsonrpc: '2.0', id: 3, method: 'tools/list' })).result;
   assert.deepEqual(tools.map((t) => t.name), ['council_feedback']);
-  assert.deepEqual(FEEDBACK_TOOL.inputSchema.required, ['question', 'brief']);
+  assert.deepEqual(tools[0].inputSchema.required, ['question', 'brief']);
+  assert.deepEqual(tools[0].inputSchema.properties.members.items.enum, ['codex', 'gemini']);
+  assert.match(tools[0].description, /codex, gemini/);
 });
 
 test('tools/call makes exactly one call per feedback member and returns their replies', async () => {
@@ -87,8 +90,8 @@ test('the stdio server answers over newline-delimited JSON with nothing else on 
 
 test('addDesktopServer keeps other servers and refuses to overwrite council without force', () => {
   const existing = { mcpServers: { other: { command: 'x' } }, theme: 'dark' };
-  const next = addDesktopServer(existing, { nodePath: '/n/node', binPath: '/c/council.js' });
-  assert.deepEqual(next.mcpServers.council, { command: '/n/node', args: ['/c/council.js', 'mcp'] });
+  const next = addDesktopServer(existing, { nodePath: '/n/node', binPath: '/c/council.js', pathEnv: '/usr/bin' });
+  assert.deepEqual(next.mcpServers.council, { command: '/n/node', args: ['/c/council.js', 'mcp', '--as', 'claude'], env: { PATH: '/usr/bin' } });
   assert.equal(next.mcpServers.other.command, 'x');
   assert.equal(next.theme, 'dark');
   assert.throws(() => addDesktopServer(next, { nodePath: 'a', binPath: 'b' }), /--force/);
@@ -108,4 +111,54 @@ test('desktopConfigPath knows macOS and Windows, and refuses Linux', () => {
   assert.match(desktopConfigPath('darwin'), /Library\/Application Support\/Claude\/claude_desktop_config\.json$/);
   assert.match(desktopConfigPath('win32', { APPDATA: 'C:\\Users\\me\\AppData\\Roaming' }), /Claude.claude_desktop_config\.json$/);
   assert.throws(() => desktopConfigPath('linux'), /macOS and Windows/);
+});
+
+test('tools/call with members asks only those, and rejects ones not on offer', async () => {
+  const { handle, calls } = handlerWith((name) => `STANCE: agree\nVERDICT: ok from ${name}`);
+  const call = (members) => handle({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'council_feedback', arguments: { question: 'q', brief: 'b', members } } });
+  const res = await call(['gemini']);
+  assert.deepEqual(calls.map((c) => c.name), ['gemini']);
+  assert.match(res.result.content[0].text, /1 call,/);
+  const bad = await call(['claude']);
+  assert.equal(bad.result.isError, true);
+  assert.match(bad.result.content[0].text, /Can't ask claude\. Available: codex, gemini/);
+});
+
+test('withLead leaves the lead out and asks everyone else', () => {
+  const three = { ...config, members: { claude: member, codex: member, gemini: member } };
+  assert.deepEqual(withLead(three, 'codex').feedbackMembers, ['claude', 'gemini']);
+  assert.deepEqual(withLead(three, 'claude').feedbackMembers, ['codex', 'gemini']);
+  assert.equal(withLead(three, undefined), three);
+  assert.throws(() => withLead(three, 'grok'), /Lead "grok" is not one of the members/);
+});
+
+test('pickFeedbackMembers narrows to allowed members and refuses an empty pick', () => {
+  assert.deepEqual(pickFeedbackMembers(config, ['gemini', 'gemini']).feedbackMembers, ['gemini']);
+  assert.throws(() => pickFeedbackMembers(config, []), /at least one/);
+});
+
+test('a lead server built with --as codex offers claude and gemini only', async () => {
+  const three = { ...config, members: { claude: member, codex: member, gemini: member } };
+  const handle = createMcpHandler({ loadConfig: () => withLead(three, 'codex'), makeRun: () => async () => ({}) });
+  const { tools } = (await handle({ jsonrpc: '2.0', id: 8, method: 'tools/list' })).result;
+  assert.deepEqual(tools[0].inputSchema.properties.members.items.enum, ['claude', 'gemini']);
+});
+
+test('leadInstallArgv builds the same `mcp add` shape for Codex and Antigravity', () => {
+  const argv = leadInstallArgv('codex', { cliPath: '/bin/codex', nodePath: '/n/node', binPath: '/c/council.js', pathEnv: '/usr/bin' });
+  assert.deepEqual(argv, ['/bin/codex', 'mcp', 'add', '--env', 'PATH=/usr/bin', 'council', '--', '/n/node', '/c/council.js', 'mcp', '--as', 'codex']);
+});
+
+test('the stdio server reports a broken config instead of dying', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'council-badcfg-'));
+  const bad = join(dir, 'bad.json');
+  writeFileSync(bad, '{"chair": "nobody"}');
+  const child = spawn(process.execPath, [join(import.meta.dirname, '..', 'bin', 'council.js'), 'mcp', '--config', bad], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  child.stdout.on('data', (d) => (out += d));
+  child.stdin.end('{"jsonrpc":"2.0","id":9,"method":"tools/list"}\n');
+  await new Promise((resolve) => child.on('close', resolve));
+  const reply = JSON.parse(out.trim());
+  assert.equal(reply.id, 9);
+  assert.match(reply.error.message, /Chair "nobody"/);
 });

@@ -199,8 +199,8 @@ test('runMember cuts a runaway reply and says so', async () => {
 });
 
 test('runMember refuses an oversized prompt instead of crashing on E2BIG', async () => {
-  const r = await runMember('m', { cmd: ['node', '-e', '', '{prompt}'] }, 'x'.repeat(3_000_000), { timeoutSeconds: 5, maxPromptChars: 100_000 });
-  assert.match(r.error, /over maxPromptChars/);
+  const r = await runMember('m', { cmd: ['node', '-e', '', '{prompt}'] }, 'x'.repeat(3_000_000), { timeoutSeconds: 5, maxPromptBytes: 100_000 });
+  assert.match(r.error, /over maxPromptBytes/);
 });
 
 test('runMember turns a spawn failure into an error, never a throw', async () => {
@@ -225,4 +225,10 @@ test('runMember captures stdout, reports non-zero exits, and enforces the timeou
 
   const slow = await runMember('slow', { cmd: ['node', '-e', 'setTimeout(()=>{}, 10000)', '{prompt}'] }, 'x', { timeoutSeconds: 1 });
   assert.match(slow.error, /timeout/);
+});
+
+test('the prompt cap counts bytes, so non-Latin text cannot slip past the OS limit', async () => {
+  // 40,000 Devanagari characters are 120,000 UTF-8 bytes: under a 100k character cap, over a 100k byte cap.
+  const r = await runMember('m', { cmd: ['node', '-e', '', '{prompt}'] }, 'न'.repeat(40_000), { timeoutSeconds: 5, maxPromptBytes: 100_000 });
+  assert.match(r.error, /120000 bytes, over maxPromptBytes/);
 });

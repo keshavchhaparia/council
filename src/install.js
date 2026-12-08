@@ -18,13 +18,28 @@ export function desktopConfigPath(platform = process.platform, env = process.env
   throw new Error('The Claude desktop app is only available on macOS and Windows.');
 }
 
-// Adds council to a desktop config object. Absolute paths for both node and
-// the script, because the desktop app starts servers with a minimal PATH.
-export function addDesktopServer(config, { nodePath, binPath }, force = false) {
+// The arguments that start council's MCP server for a given lead. The lead is
+// left out of the members it can ask.
+export function serverArgs(binPath, lead) {
+  return [binPath, 'mcp', '--as', lead];
+}
+
+// Adds council to a desktop config object. Absolute paths for node and the
+// script, plus the installing shell's PATH, because the desktop app starts
+// servers with a minimal PATH and the member CLIs must still be found.
+export function addDesktopServer(config, { nodePath, binPath, pathEnv }, force = false) {
   if (config.mcpServers?.council && !force) {
     throw new Error('The desktop config already has a "council" server. Re-run with --force to replace it.');
   }
-  return { ...config, mcpServers: { ...config.mcpServers, council: { command: nodePath, args: [binPath, 'mcp'] } } };
+  const server = { command: nodePath, args: serverArgs(binPath, 'claude'), ...(pathEnv ? { env: { PATH: pathEnv } } : {}) };
+  return { ...config, mcpServers: { ...config.mcpServers, council: server } };
+}
+
+// The command that registers council with another CLI as lead. Codex and the
+// Antigravity CLI take the same shape: `<cli> mcp add [--env K=V] council -- <cmd> <args>`.
+export function leadInstallArgv(lead, { cliPath, nodePath, binPath, pathEnv }) {
+  const env = pathEnv ? ['--env', `PATH=${pathEnv}`] : [];
+  return [cliPath, 'mcp', 'add', ...env, 'council', '--', nodePath, ...serverArgs(binPath, lead)];
 }
 
 // Prefer the `node` on PATH (e.g. /opt/homebrew/bin/node) over process.execPath,
@@ -34,9 +49,9 @@ export function stableNodePath() {
 }
 
 // Writes council into the desktop config, keeping a timestamped backup of the old file.
-export function installDesktop({ binPath, nodePath = stableNodePath(), force = false, path = desktopConfigPath() }) {
+export function installDesktop({ binPath, nodePath = stableNodePath(), pathEnv = process.env.PATH, force = false, path = desktopConfigPath() }) {
   const current = existsSync(path) ? JSON.parse(readFileSync(path, 'utf8')) : {};
-  const next = addDesktopServer(current, { nodePath, binPath }, force);
+  const next = addDesktopServer(current, { nodePath, binPath, pathEnv }, force);
   mkdirSync(dirname(path), { recursive: true });
   let backup = null;
   if (existsSync(path)) {

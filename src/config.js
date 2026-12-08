@@ -38,6 +38,27 @@ export function loadConfig(explicitPath) {
   return validate(mergeConfigs(configs));
 }
 
+// When a model is the lead (the one asking), feedback goes to every other
+// member, so e.g. Codex as lead asks Claude and Gemini and never itself.
+export function withLead(config, lead) {
+  if (!lead) return config;
+  if (!config.members[lead]) {
+    throw new Error(`Lead "${lead}" is not one of the members: ${Object.keys(config.members).join(', ')}`);
+  }
+  return { ...config, lead, feedbackMembers: Object.keys(config.members).filter((n) => n !== lead) };
+}
+
+// Narrows feedback to some of the allowed members, e.g. just ["gemini"].
+export function pickFeedbackMembers(config, wanted) {
+  const allowed = config.feedbackMembers;
+  const unknown = wanted.filter((n) => !allowed.includes(n));
+  if (unknown.length) {
+    throw new Error(`Can't ask ${unknown.join(', ')}. Available: ${allowed.join(', ')}`);
+  }
+  if (wanted.length === 0) throw new Error(`Name at least one member. Available: ${allowed.join(', ')}`);
+  return { ...config, feedbackMembers: [...new Set(wanted)] };
+}
+
 export function validate(config) {
   const names = Object.keys(config.members);
   if (names.length < 2) throw new Error('A council needs at least two members.');

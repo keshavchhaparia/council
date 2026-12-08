@@ -1,6 +1,7 @@
 import { createInterface } from 'node:readline';
 import { readFileSync } from 'node:fs';
 import { askForFeedback } from './feedback.js';
+import { pickFeedbackMembers } from './config.js';
 
 // A minimal MCP server over stdio (newline-delimited JSON-RPC 2.0), so chat
 // apps that support local MCP servers, like the Claude desktop app, can call
@@ -11,29 +12,41 @@ const { version } = JSON.parse(readFileSync(new URL('../package.json', import.me
 const SERVER_INFO = { name: 'council', version };
 const FALLBACK_PROTOCOL_VERSION = '2025-06-18';
 
-export const FEEDBACK_TOOL = {
-  name: 'council_feedback',
-  description:
-    "Get a second opinion from other AI models (by default Codex and Gemini) on what you are discussing with the user. " +
-    "It makes exactly one call to each model, which spends the user's subscription quota, so call it only when the user asks for " +
-    'feedback or a second opinion from the others, and only once per request unless they ask for a debate round. ' +
-    'The other models cannot see this conversation, so the brief must stand on its own. Never include secrets, tokens, .env contents or personal data. ' +
-    "Afterwards, quote each member's STANCE and VERDICT lines word for word, give their most useful point, then give your own answer. Do not soften criticism of your view.",
-  inputSchema: {
-    type: 'object',
-    properties: {
-      question: { type: 'string', description: 'The question for the other models, in one line.' },
-      brief: {
-        type: 'string',
-        description:
-          'Self-contained context under these headings: Goal, Constraints, Evidence (exact excerpts, errors or code, not a paraphrase), Question. ' +
-          'Include the evidence that could prove your view wrong. Aim for under 400 words.',
+export const TOOL_NAME = 'council_feedback';
+
+// The tool definition names the members this server can ask, so the lead
+// knows who it can pick (e.g. "just ask Gemini").
+export function feedbackTool(available) {
+  return {
+    name: TOOL_NAME,
+    description:
+      `Get a second opinion from other AI models (${available.join(', ')}) on what you are discussing with the user. ` +
+      "It makes exactly one call to each model asked, which spends the user's subscription quota, so call it only when the user asks for " +
+      'feedback or a second opinion, and only once per request unless they ask for a debate round. ' +
+      'If the user names specific models (for example "ask Gemini"), pass only those in `members`. Otherwise leave `members` out to ask all of them. ' +
+      'The other models cannot see this conversation, so the brief must stand on its own. Never include secrets, tokens, .env contents or personal data. ' +
+      "Afterwards, quote each member's STANCE and VERDICT lines word for word, give their most useful point, then give your own answer. Do not soften criticism of your view.",
+    inputSchema: {
+      type: 'object',
+      properties: {
+        question: { type: 'string', description: 'The question for the other models, in one line.' },
+        brief: {
+          type: 'string',
+          description:
+            'Self-contained context under these headings: Goal, Constraints, Evidence (exact excerpts, errors or code, not a paraphrase), Question. ' +
+            'Include the evidence that could prove your view wrong. Aim for under 400 words.',
+        },
+        view: { type: 'string', description: 'Your current view and reasoning, in a few lines, for them to critique.' },
+        members: {
+          type: 'array',
+          items: { type: 'string', enum: available },
+          description: `Ask only these models. Leave out to ask all: ${available.join(', ')}.`,
+        },
       },
-      view: { type: 'string', description: 'Your current view and reasoning, in a few lines, for them to critique.' },
+      required: ['question', 'brief'],
     },
-    required: ['question', 'brief'],
-  },
-};
+  };
+}
 
 const result = (id, value) => ({ jsonrpc: '2.0', id, result: value });
 const failure = (id, code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
@@ -54,15 +67,15 @@ export function createMcpHandler({ loadConfig, makeRun, log = () => {} }) {
       });
     }
     if (method === 'ping') return result(id, {});
-    if (method === 'tools/list') return result(id, { tools: [FEEDBACK_TOOL] });
+    if (method === 'tools/list') return result(id, { tools: [feedbackTool(loadConfig().feedbackMembers)] });
     if (method === 'tools/call') {
-      if (params.name !== FEEDBACK_TOOL.name) return failure(id, -32602, `Unknown tool: ${params.name}`);
-      const { question, brief, view = '' } = params.arguments ?? {};
+      if (params.name !== TOOL_NAME) return failure(id, -32602, `Unknown tool: ${params.name}`);
+      const { question, brief, view = '', members } = params.arguments ?? {};
       if (!question || !brief) {
         return result(id, { content: [{ type: 'text', text: 'Both "question" and "brief" are required.' }], isError: true });
       }
       try {
-        const config = loadConfig();
+        const config = members ? pickFeedbackMembers(loadConfig(), members) : loadConfig();
         const { body, footer } = await askForFeedback({ question, context: brief, view, config, run: makeRun(config), log });
         return result(id, { content: [{ type: 'text', text: `${body}\n_${footer}_` }] });
       } catch (err) {
@@ -88,6 +101,11 @@ export function startMcpServer(options) {
     } catch {
       return send(failure(null, -32700, 'Parse error'));
     }
-    send(await handle(message));
+    try {
+      send(await handle(message));
+    } catch (err) {
+      // e.g. a broken config file: report it instead of dying silently.
+      send(failure(message.id ?? null, -32603, `council: ${err.message}`));
+    }
   });
 }

@@ -59,14 +59,16 @@ export function capReply(text, maxChars = Infinity) {
 // every failure comes back as `error`, so one bad member cannot take down the rest
 // (or the MCP server). Each call runs in an empty temp dir so an agentic CLI has
 // nothing to wander into.
-export function runMember(name, member, prompt, { timeoutSeconds, maxPromptChars = Infinity, maxReplyChars = Infinity }) {
+export function runMember(name, member, prompt, { timeoutSeconds, maxPromptBytes = Infinity, maxReplyChars = Infinity }) {
   const started = Date.now();
   const done = (text, error) => ({ name, text, error, seconds: Math.round((Date.now() - started) / 1000) });
 
-  // The prompt travels as a command-line argument, which the OS limits
-  // (128 KB per argument on Linux). Fail clearly instead of crashing on E2BIG.
-  if (prompt.length > maxPromptChars) {
-    return Promise.resolve(done('', `prompt is ${prompt.length} characters, over maxPromptChars (${maxPromptChars}). Shorten the brief.`));
+  // The prompt travels as a command-line argument, which the OS limits in bytes
+  // (128 KB per argument on Linux), and non-Latin text takes several bytes per
+  // character. Measure bytes and fail clearly instead of hitting E2BIG.
+  const promptBytes = Buffer.byteLength(prompt, 'utf8');
+  if (promptBytes > maxPromptBytes) {
+    return Promise.resolve(done('', `prompt is ${promptBytes} bytes, over maxPromptBytes (${maxPromptBytes}). Shorten the brief.`));
   }
 
   const workDir = mkdtempSync(join(tmpdir(), `council-${name}-`));

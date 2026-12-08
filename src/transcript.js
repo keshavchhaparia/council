@@ -18,7 +18,7 @@ export function usageSummary(calls) {
   const wordsIn = calls.reduce((sum, c) => sum + c.promptWords, 0);
   const wordsOut = ok.reduce((sum, c) => sum + countWords(c.text), 0);
   const failed = calls.length - ok.length;
-  return `${calls.length} calls${failed ? ` (${failed} failed)` : ''}, ~${wordsIn} words sent, ~${wordsOut} words received`;
+  return `${calls.length} call${calls.length === 1 ? '' : 's'}${failed ? ` (${failed} failed)` : ''}, ~${wordsIn} words sent, ~${wordsOut} words received`;
 }
 
 export function renderFeedback({ replies, calls }) {

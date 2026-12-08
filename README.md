@@ -43,6 +43,8 @@ npm link
 council doctor
 council install-command   # Claude Code: /council
 council install-desktop   # Claude desktop app chat (optional)
+council install-lead codex    # let Codex lead (optional)
+council install-lead gemini   # let the Antigravity CLI lead (optional)
 ```
 
 - `npm link` puts `council` on your PATH. There are no dependencies to install.
@@ -57,10 +59,11 @@ If `doctor` reports a member as missing, point it at the right binary in `~/.con
 
 ```
 /council is a queue or a cron job the better fit for these retries?
+/council gemini is a queue or a cron job the better fit for these retries?
 /council debate is a queue or a cron job the better fit for these retries?
 ```
 
-Claude writes the brief and its own current view, runs `council feedback` once, then reports each member's `STANCE` and `VERDICT` word for word before giving its answer. With `debate`, it runs exactly one more round on the points still in dispute, then stops.
+Claude writes the brief and its own current view, runs `council feedback` once, then reports each member's `STANCE` and `VERDICT` word for word before giving its answer. Name a model (`gemini`, `codex`) to ask only that one, which is 1 call. With `debate`, it runs exactly one more round on the points still in dispute, then stops.
 
 ## Use it from the Claude desktop app chat
 
@@ -76,12 +79,31 @@ Then quit and reopen the Claude desktop app. In any chat, ask for it in plain wo
 Get feedback from the other models on this before we decide.
 ```
 
-Claude writes a brief and its current view, calls `council_feedback` once, and shows each member's verdict next to its own answer.
+Claude writes a brief and its current view, calls `council_feedback` once, and shows each member's verdict next to its own answer. To ask just one, say so: "ask Gemini what it thinks".
 
-- `install-desktop` adds a `council` entry to `claude_desktop_config.json` and keeps a timestamped backup of the old file. It uses absolute paths for both `node` and the script, because the desktop app starts servers with a minimal PATH.
+- `install-desktop` adds a `council` entry to `claude_desktop_config.json` and keeps a timestamped backup of the old file. It uses absolute paths for both `node` and the script, and saves your current PATH into the entry, because the desktop app starts servers with a minimal PATH.
 - The tool's description tells Claude to call it only when you ask, and once per request unless you ask for a debate round.
 - This works only in the desktop app on the machine where your CLIs are signed in. claude.ai in a browser and the mobile apps cannot reach local servers.
 - Other MCP clients that run local stdio servers can use `council mcp` the same way.
+
+## Let Codex or Gemini lead
+
+Any of the three can be the one asking. The lead is left out, and the tool offers the other two.
+
+| Lead | Install | Can ask |
+|---|---|---|
+| Claude (Code or desktop) | `install-command` / `install-desktop` | codex, gemini |
+| Codex (CLI and the Codex app) | `council install-lead codex` | claude, gemini |
+| Gemini (Antigravity CLI) | `council install-lead gemini` | claude, codex |
+
+`install-lead` runs that CLI's own `mcp add`, registering `council mcp --as <lead>`. Start a new session afterwards, then ask in plain words: "ask Claude and Gemini for feedback on this", or "just ask Gemini".
+
+The first time the lead calls the tool it asks you to approve it, like any MCP tool. Non-interactive runs (`codex exec`, `agy -p`) cannot ask, so they need it pre-approved:
+
+- Codex: add `default_tools_approval_mode = "approve"` under `[mcp_servers.council]` in `~/.codex/config.toml`.
+- Antigravity: add `"mcp(*)"` to `permissions.allow` in its settings. (`"mcp(council)"` did not match in testing.)
+
+To undo: `codex mcp remove council` or `agy mcp remove council`.
 
 ## Use it from a terminal
 
@@ -101,7 +123,8 @@ council "Postgres or SQLite for this?" -c notes.md
 |---|---|
 | `-c, --context <file>` | Add a file as context. Repeatable. `-` reads stdin. |
 | `--view <file>` | Feedback mode: the asking assistant's current view, for the others to critique. |
-| `-m, --members a,b` | Ask only these members. |
+| `-m, --members a,b` | Ask only these members, e.g. `-m gemini`. |
+| `--as <lead>` | Feedback mode: the model asking. It is left out and the rest are asked. |
 | `-r, --rounds <n>` | Full council: debate rounds after the first answers (capped by `maxDebateRounds`). |
 | `--chair <name>` | Full council: who checks consensus and writes the final answer. |
 | `-q, --quiet` | Print only the replies. |
@@ -113,6 +136,7 @@ Every run saves a transcript to `~/.council/transcripts/`.
 | Mode | Calls (3 members, 2 for feedback) |
 |---|---|
 | `council feedback` | 2 |
+| One named model (`/council gemini ...`, `-m gemini`) | 1 |
 | `/council debate` | 4 at most |
 | Full council, members agree after round 1 | 4 |
 | Full council, one debate round | 8 at most |
@@ -137,7 +161,7 @@ Settings are merged in this order, later wins:
 | `maxDebateRounds` | `2` | Hard ceiling, `--rounds` cannot exceed it |
 | `answerWords` / `debateWords` / `finalWords` | `250` / `150` / `250` | Word caps per step |
 | `timeoutSeconds` | `240` | Per call. A CLI that ignores the stop signal is killed 3s later, along with anything it started |
-| `maxPromptChars` | `100000` | Longest prompt allowed. The prompt is passed as a command-line argument, and Linux caps one argument at 128 KB |
+| `maxPromptBytes` | `100000` | Longest prompt allowed, in UTF-8 bytes. The prompt is passed as a command-line argument, and Linux caps one argument at 128 KB |
 | `maxReplyChars` | `8000` | Longer replies are cut, with a note saying so |
 | `transcriptDir` | `~/.council/transcripts` | Where transcripts go |
 | `members.<name>.cmd` | see defaults | Command to run. `{prompt}` is the prompt, `{out}` a file for the reply |
@@ -169,7 +193,7 @@ Any CLI that takes a prompt and prints an answer can be a member. Add an entry u
 
 ## What it is good at, and what it is not
 
-Tested on macOS with Codex CLI 0.171 and Antigravity CLI 1.5.26. The quality findings come from 3 small planted cases (2 calls each), so treat them as a first read, not a benchmark.
+Tested on macOS with Codex CLI 0.171 and Antigravity CLI 1.5.26. The quality findings come from 3 small planted cases (2 calls each), so treat them as a first read, not a benchmark. Each lead was tested once for real: Claude Code via `/council`, Codex via `codex exec` asking only Gemini, and the Antigravity CLI via `agy -p` asking only Codex. The Claude desktop app path was tested with a scripted MCP client, not inside the app.
 
 **Good at**
 
@@ -183,9 +207,10 @@ Tested on macOS with Codex CLI 0.171 and Antigravity CLI 1.5.26. The quality fin
 - **Saying "nothing to change".** When the asking view was right (parameterize a SQL query), both members agreed with the fix but still listed extra changes. The reply format asks what they would change, so expect a list even when the core answer is fine. Weigh the `STANCE` line more than the length of the list.
 - **Independent thinking on textbook questions.** On clear-cut questions both members tend to say the same thing. A second opinion pays off most on judgment calls.
 - **Seeing what the brief leaves out.** Members only see the brief, never your files or the conversation. If the asking assistant frames the brief badly or omits evidence, both members inherit that. The `/council` command and the MCP tool tell it to include evidence against its own view, but that is an instruction, not a guarantee.
-- **Windows.** Not tested. Process-group cleanup and `.cmd` launchers are the likely trouble spots.
+- **Windows.** Not tested. Process-group cleanup and `.cmd` launchers are the likely trouble spots, and Windows caps a whole command line at about 32,000 characters, well under `maxPromptBytes`.
+- **Prompt privacy on shared machines.** The prompt is a command-line argument, so other users on the same machine can see it in process listings (`ps`) while a call runs. Sending prompts over stdin would fix this and the size limits, and is the next planned change.
 - **The Claude desktop app's tool time limit.** Not measured. Gemini took up to 25 seconds in testing. If calls time out in the app, use fewer members.
-- **Large context.** Briefs are capped at `maxPromptChars` (100,000 characters). council is for a focused question, not for reviewing a whole repository.
+- **Large context.** Briefs are capped at `maxPromptBytes` (100,000 bytes). council is for a focused question, not for reviewing a whole repository.
 
 ## Known gotchas
 

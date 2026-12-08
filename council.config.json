@@ -8,7 +8,7 @@
   "debateWords": 150,
   "finalWords": 250,
   "timeoutSeconds": 240,
-  "maxPromptChars": 100000,
+  "maxPromptBytes": 100000,
   "maxReplyChars": 8000,
   "transcriptDir": "~/.council/transcripts",
   "members": {

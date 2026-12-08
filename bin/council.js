@@ -4,13 +4,14 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { loadConfig, validate } from '../src/config.js';
+import { loadConfig, validate, withLead } from '../src/config.js';
 import { runMember, checkMembers } from '../src/members.js';
 import { runCouncil } from '../src/council.js';
 import { askForFeedback } from '../src/feedback.js';
 import { renderTranscript, saveTranscript, usageSummary } from '../src/transcript.js';
 import { startMcpServer } from '../src/mcp.js';
-import { installDesktop, renderCommand } from '../src/install.js';
+import { installDesktop, renderCommand, leadInstallArgv, stableNodePath } from '../src/install.js';
+import { spawnSync } from 'node:child_process';
 
 const USAGE = `Usage:
   council feedback "question" [options]   One call to each feedback member (default: codex, gemini). No chair, no debate.
@@ -18,12 +19,14 @@ const USAGE = `Usage:
   council doctor                          Check that each member's CLI can be found (no model calls).
   council install-command [--force]       Install the /council command for Claude Code.
   council install-desktop [--force]       Add council as a tool in the Claude desktop app's chat.
-  council mcp                             Run as an MCP server over stdio (what install-desktop sets up).
+  council install-lead codex|gemini       Let Codex or the Antigravity CLI lead and ask the others.
+  council mcp [--as <lead>]               Run as an MCP server over stdio (what the installers set up).
 
 Options:
   -c, --context <file>   Add a file as context (repeatable). Use - for stdin.
       --view <file>      (feedback) The asking assistant's current view, for the others to critique.
-  -m, --members <list>   Comma-separated members to ask, e.g. codex,gemini
+  -m, --members <list>   Comma-separated members to ask, e.g. gemini or codex,gemini
+      --as <lead>        The model asking. It is left out, and feedback goes to all the others.
   -r, --rounds <n>       (full council) Debate rounds after the first answers
       --chair <name>     (full council) Member who checks consensus and writes the final answer
       --config <file>    Extra config file to merge over the defaults
@@ -47,9 +50,11 @@ function pickMembers(config, list) {
 }
 
 function applyOverrides(config, values, feedback) {
+  config = withLead(config, values.as);
   if (values.members) {
     const wanted = pickMembers(config, values.members);
     if (feedback) {
+      if (wanted.includes(config.lead)) throw new Error(`"${config.lead}" is the lead, so it can't also give feedback.`);
       config.feedbackMembers = wanted;
     } else {
       config.members = Object.fromEntries(wanted.map((n) => [n, config.members[n]]));
@@ -90,6 +95,21 @@ function installCommand(force) {
   console.log(`Installed /council to ${target}`);
 }
 
+// Registers council as an MCP server inside another CLI (Codex or Antigravity),
+// so that CLI can lead and ask the others. Uses the member's own configured
+// binary, so it is the same program council already calls.
+function installLead(lead, config) {
+  const supported = ['codex', 'gemini'];
+  if (!supported.includes(lead)) throw new Error(`Usage: council install-lead ${supported.join('|')}`);
+  const [{ path: cliPath, hint }] = checkMembers({ [lead]: config.members[lead] });
+  if (!cliPath) throw new Error(`Can't find the ${lead} CLI. ${hint}`);
+  const argv = leadInstallArgv(lead, { cliPath, nodePath: stableNodePath(), binPath: fileURLToPath(import.meta.url), pathEnv: process.env.PATH });
+  const { status } = spawnSync(argv[0], argv.slice(1), { stdio: 'inherit' });
+  if (status !== 0) throw new Error(`${cliPath} mcp add failed (exit ${status}).`);
+  const others = withLead(config, lead).feedbackMembers.join(', ');
+  console.log(`\n${lead} can now ask ${others} for feedback. Start a new ${lead} session to load it.`);
+}
+
 async function main() {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
@@ -102,6 +122,7 @@ async function main() {
       config: { type: 'string' },
       quiet: { type: 'boolean', short: 'q', default: false },
       force: { type: 'boolean', default: false },
+      as: { type: 'string' },
       help: { type: 'boolean', short: 'h', default: false },
     },
   });
@@ -109,10 +130,11 @@ async function main() {
   if (positionals[0] === 'install-command') return installCommand(values.force);
   if (positionals[0] === 'mcp') {
     return startMcpServer({
-      loadConfig: () => validate(loadConfig(values.config)),
+      loadConfig: () => validate(withLead(loadConfig(values.config), values.as)),
       makeRun: (config) => (name, member, prompt) => runMember(name, member, prompt, config),
     });
   }
+  if (positionals[0] === 'install-lead') return installLead(positionals[1], validate(loadConfig(values.config)));
   if (positionals[0] === 'install-desktop') {
     const { path, backup } = installDesktop({ binPath: fileURLToPath(import.meta.url), force: values.force });
     console.log(`Added council to ${path}${backup ? `\nBackup of the previous file: ${backup}` : ''}`);
