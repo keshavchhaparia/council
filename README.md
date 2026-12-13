@@ -10,7 +10,15 @@ you ──▶ Claude Code ──brief──▶ codex exec   ──┐
            ◀──────── replies (≤250 words each) ─┘
 ```
 
-## Why this exists
+## Why I built this
+
+This started as a problem I hit almost every day. I do most of my work inside one AI chat, usually Claude. When a decision matters I want a second opinion from ChatGPT or Gemini, because they are trained differently and tend to catch different things. But each model lives in its own app. To ask them I had to copy the question, the context and my current thinking into another window, wait, copy the answer back, and then repeat that for the next model. By the time I had all the views side by side I had spent more effort moving text between tabs than thinking about the problem. Most days I skipped it, which is usually when a second opinion would have helped most.
+
+So the problem is narrow: the assistant I am already talking to should be able to consult the others, without me acting as the courier between them. council does that. The model I am working with writes a short brief, the other models each read it once and reply, and every view comes back into the same conversation next to the original answer.
+
+Underneath that personal itch is a question that may interest anyone studying multi-model systems: how much of the value of a "second model" can you get with a single, bounded round of critique, using only consumer subscriptions and no API access? The design below is my answer so far, and [What it is good at, and what it is not](#what-it-is-good-at-and-what-it-is-not) is an honest record of how far it gets, including the small size of the tests behind it.
+
+## Design choices
 
 Other multi-model tools (Karpathy's `llm-council`, the `consensus` tool in PAL MCP) are good, but they need API keys and bill per token. If all you have is a ChatGPT plan, a Gemini plan and a Claude plan, the cheapest way in is the official CLIs each of them ships. `council` drives those CLIs.
 
